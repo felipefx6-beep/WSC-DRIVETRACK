@@ -1,0 +1,60 @@
+name: Scrape DrivenEx Inventory
+
+on:
+  schedule:
+    # roda todo dia às 09:00 UTC (ajuste conforme necessário)
+    - cron: '0 9 * * *'
+  workflow_dispatch: {} # permite rodar manualmente
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests beautifulsoup4
+
+      - name: Run scraper
+        env:
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: |
+          cat > scraper_inventory.py <<'PY'
+          import os, re, json, requests
+          from bs4 import BeautifulSoup
+          url = "https://drivenexgen.com/"
+          try:
+              html = requests.get(url, timeout=20).text
+              soup = BeautifulSoup(html, "html.parser")
+              script_tags = soup.find_all("script", {"src": True})
+              hash_found = None
+              for script in script_tags:
+                  src = script['src']
+                  m = re.search(r'_next/data/([a-zA-Z0-9-_]+)/', src)
+                  if m:
+                      hash_found = m.group(1)
+                      break
+              if not hash_found:
+                  print("Hash não encontrado.")
+                  raise SystemExit(1)
+              inventory_url = f"https://drivenexgen.com/_next/data/{hash_found}/inventory.json"
+              inv = requests.get(inventory_url, timeout=20).json()
+              # Enviar para webhook
+              webhook = os.environ.get("WEBHOOK_URL")
+              if not webhook:
+                  print("WEBHOOK_URL não definido.")
+                  raise SystemExit(1)
+              requests.post(webhook, json=inv, timeout=20)
+              print("Enviado para webhook com sucesso.")
+          except Exception as e:
+              print("Erro:", e)
+          PY
+          python scraper_inventory.py
